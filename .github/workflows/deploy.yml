@@ -1,0 +1,5 @@
+- name: Build and Push Docker image
+  run: |
+    gcloud auth configure-docker asia-south1-docker.pkg.dev
+    docker build -t asia-south1-docker.pkg.dev/nifty-formula-473706-e6/iris-api/iris-api:initial .
+    docker push asia-south1-docker.pkg.dev/nifty-formula-473706-e6/iris-api/iris-api:initial

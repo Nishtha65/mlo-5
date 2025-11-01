@@ -1,5 +1,49 @@
-- name: Build and Push Docker image
-  run: |
-    gcloud auth configure-docker asia-south1-docker.pkg.dev
-    docker build -t asia-south1-docker.pkg.dev/nifty-formula-473706-e6/iris-api/iris-api:initial .
-    docker push asia-south1-docker.pkg.dev/nifty-formula-473706-e6/iris-api/iris-api:initial
+name: CI/CD to GKE
+
+on:
+  push:
+    branches:
+      - main
+
+env:
+  PROJECT_ID: nifty-formula-473706-e6
+  REGION: asia-south1
+  CLUSTER_NAME: iris-cluster
+  IMAGE_NAME: asia-south1-docker.pkg.dev/nifty-formula-473706-e6/iris-api/iris-api:latest
+
+jobs:
+  deploy:
+    name: Build & Deploy to GKE
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v3
+
+    - name: Set up Google Cloud SDK
+      uses: google-github-actions/setup-gcloud@v2
+      with:
+        service_account_key: ${{ secrets.GCP_SA_KEY }}
+        project_id: ${{ env.PROJECT_ID }}
+
+    - name: Configure Docker authentication
+      run: |
+        gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet
+
+    - name: Build Docker image
+      run: |
+        docker build -t $IMAGE_NAME .
+
+    - name: Push Docker image to Artifact Registry
+      run: |
+        docker push $IMAGE_NAME
+
+    - name: Get GKE credentials
+      run: |
+        gcloud container clusters get-credentials $CLUSTER_NAME --region $REGION --project $PROJECT_ID
+
+    - name: Deploy to GKE
+      run: |
+        kubectl apply -f k8s/deployment.yaml
+        kubectl apply -f k8s/service.yaml
+        kubectl rollout status deployment/iris-deployment

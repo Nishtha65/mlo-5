@@ -1,54 +1,47 @@
-name: CI/CD - IRIS API Deployment
+name: CI/CD - Build and Deploy Iris API to GKE
 
 on:
   push:
-    branches:
-      - main
-
-env:
-  PROJECT_ID: nifty-formula-473706-e6
-  GAR_LOCATION: asia-south1
-  REPOSITORY: iris-api
-  IMAGE: iris-api
-  CLUSTER_NAME: iris-cluster
-  CLUSTER_ZONE: asia-south1-a
+    branches: [ "main" ]
 
 jobs:
   build-deploy:
-    name: Build, Push & Deploy to GKE
     runs-on: ubuntu-latest
+
+    env:
+      PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      REGION: ${{ secrets.GCP_REGION }}
+      CLUSTER: ${{ secrets.GKE_CLUSTER }}
+      IMAGE_NAME: iris-api
+      IMAGE_TAG: ${{ github.sha }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Cloud SDK
+      - name: Set up Google Cloud SDK
         uses: google-github-actions/setup-gcloud@v2
         with:
-          project_id: ${{ env.PROJECT_ID }}
-          service_account_key: ${{ secrets.GCP_SA_KEY }}
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          service_account_key: ${{ secrets.GKE_SA_KEY }}
           export_default_credentials: true
 
-      - name: Configure Docker authentication
-        run: gcloud auth configure-docker ${{ env.GAR_LOCATION }}-docker.pkg.dev --quiet
+      - name: Configure Docker for Artifact Registry
+        run: |
+          gcloud auth configure-docker "${{ env.REGION }}-docker.pkg.dev"
 
       - name: Build and Push Docker image
         run: |
-          docker build -t ${{ env.GAR_LOCATION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE }}:${{ github.sha }} .
-          docker push ${{ env.GAR_LOCATION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE }}:${{ github.sha }}
-
-      - name: Install GKE Auth Plugin
-        run: sudo apt-get install google-cloud-sdk-gke-gcloud-auth-plugin -y
+          docker build -t "${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/iris-api/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}" .
+          docker push "${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/iris-api/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}"
 
       - name: Get GKE credentials
         run: |
-          gcloud container clusters get-credentials ${{ env.CLUSTER_NAME }} --zone ${{ env.CLUSTER_ZONE }} --project ${{ env.PROJECT_ID }}
+          gcloud container clusters get-credentials "${{ env.CLUSTER }}" --region "${{ env.REGION }}" --project "${{ env.PROJECT_ID }}"
 
-      - name: Deploy to GKE using manifests
+      - name: Deploy to GKE
         run: |
-          kubectl set image deployment/iris-api-deployment iris-api=${{ env.GAR_LOCATION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.REPOSITORY }}/${{ env.IMAGE }}:${{ github.sha }} --record || true
+          sed -i "s|image:.*|image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/iris-api/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}|" k8s/deployment.yaml
           kubectl apply -f k8s/deployment.yaml
           kubectl apply -f k8s/service.yaml
 
-      - name: Verify deployment
-        run: kubectl get services
